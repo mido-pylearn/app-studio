@@ -4,7 +4,21 @@ const $=s=>document.querySelector(s);
 const E=window.Engine;
 const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
 
-const IDEAS=['تطبيق مهام بوضع ليلي','متتبع مصاريف مع رسم بياني','لعبة ذاكرة بالكروت','بوت تليجرام للتذكير','API لمكتبة كتب','صفحة هبوط لمطعم','حاسبة قروض','تطبيق ملاحظات'];
+const CATS=[
+ {e:'🌐',n:'مواقع وتطبيقات ويب',i:['متجر إلكتروني بسلة مشتريات ودفع تجريبي','موقع شخصي لمصور بمعرض صور','تطبيق ملاحظات بمزامنة محلية وبحث','لوحة تحكم مبيعات برسوم بيانية']},
+ {e:'🎮',n:'ألعاب',i:['لعبة ذاكرة بالكروت بمستويات صعوبة','لعبة ثعبان بالنقاط وأفضل نتيجة','لعبة منصات 2D بسيطة','لعبة اكس او ضد الكمبيوتر']},
+ {e:'📱',n:'تطبيقات موبايل',i:['تطبيق Flutter لتتبع العادات اليومية','تطبيق Kotlin للأندرويد لقائمة مهام','تطبيق SwiftUI لحاسبة بقشيش','تطبيق React Native لمتابعة المصاريف']},
+ {e:'🖥️',n:'سطح المكتب',i:['برنامج Electron لتدوين الملاحظات','أداة Python بواجهة Tkinter لتغيير أسماء الملفات','تطبيق C# WinForms لإدارة المخزون','تطبيق Tauri لعرض استهلاك الجهاز']},
+ {e:'🔌',n:'APIs وخلفيات',i:['REST API لمكتبة كتب مع تسجيل دخول JWT','خادم Spring Boot لإدارة موظفين','API بلغة Rust باستخدام Axum','خلفية Laravel لمدونة بلوحة تحكم']},
+ {e:'🤖',n:'بوتات',i:['بوت تليجرام لتذكير المواعيد','بوت ديسكورد للإشراف وردود تلقائية','بوت واتساب لخدمة عملاء برد جاهز','بوت يراقب سعر منتج ويبعت تنبيه']},
+ {e:'🧠',n:'ذكاء اصطناعي',i:['شات بوت بواجهة جميلة يتصل بـ API','أداة تلخيص نصوص وملفات PDF','تطبيق تصنيف صور بـ Python','مساعد برمجة صغير بسجل محادثات']},
+ {e:'📊',n:'بيانات وتحليل',i:['سكربت Python يحلل ملف CSV ويطلع تقرير','لوحة بيانات تفاعلية بـ HTML','أداة تنضيف بيانات Excel','Web scraper يجمع أسعار منتجات']},
+ {e:'⚙️',n:'أتمتة وأدوات',i:['سكربت تنظيم ملفات التحميلات','أداة ضغط وتحويل صور من سطر الأوامر','سكربت نسخ احتياطي تلقائي','أداة تحويل Markdown إلى PDF']},
+ {e:'🧩',n:'إضافات ومتصفح',i:['إضافة Chrome لحفظ الروابط والتصنيف','إضافة تحجب مواقع وقت المذاكرة','سكربت Tampermonkey لتحسين موقع','إضافة VS Code لتنسيق الكود']},
+ {e:'💬',n:'اجتماعي واتصال',i:['شات لحظي بـ Node و WebSocket','منصة أسئلة وأجوبة بتصويت','تطبيق حجز مواعيد لعيادة','موقع مدونة بتعليقات']},
+ {e:'🔧',n:'IoT وأجهزة',i:['كود Arduino لمستشعر حرارة وشاشة','سكربت Raspberry Pi لكاميرا مراقبة','ESP32 يتحكم في إضاءة من الموبايل','محاكي لوحة تحكم منزل ذكي']}
+];
+let cat=0;
 const LANGS=[
  {id:'auto',name:'تلقائي (الأنسب)'},{id:'html',name:'HTML + CSS + JS',ai:'HTML, CSS and vanilla JavaScript in a single index.html'},
  {id:'react',name:'React',ai:'React (Vite project)'},{id:'python',name:'Python',ai:'Python'},{id:'node',name:'Node.js',ai:'Node.js'},
@@ -18,9 +32,14 @@ function setStatus(el,t,cls){el.textContent=t||'';el.className='note'+(cls?' '+c
 function show(id){['home','result','hist'].forEach(x=>$('#'+x).hidden=x!==id);scrollTo(0,0)}
 
 // --- home UI
-IDEAS.forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{$('#idea').value=t;$('#idea').focus()};$('#ideas').appendChild(b)});
+function renderCats(){
+  const box=$('#cats');box.innerHTML='';
+  CATS.forEach((c,i)=>{const b=document.createElement('button');b.className='cat'+(i===cat?' on':'');b.innerHTML='<span>'+c.e+'</span>'+esc(c.n);b.onclick=()=>{cat=i;renderCats()};box.appendChild(b)});
+  const ib=$('#ideas');ib.innerHTML='';
+  CATS[cat].i.forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{$('#idea').value=t;$('#idea').focus()};ib.appendChild(b)});
+}
 function renderLangs(){const box=$('#langs');box.innerHTML='';LANGS.forEach(l=>{const b=document.createElement('button');b.className='chip'+(l.id===lang?' on':'');b.innerHTML='<bdi>'+esc(l.name)+'</bdi>';b.onclick=()=>{lang=l.id;renderLangs();$('#langOther').hidden=lang!=='other';if(lang==='other')$('#langOther').focus()};box.appendChild(b)})}
-renderLangs();
+renderCats();renderLangs();
 function langLabel(){if(lang==='other')return $('#langOther').value.trim()||'any suitable language';const l=LANGS.find(x=>x.id===lang);return lang==='auto'?'':(l.ai||l.name)}
 
 // --- AI call
@@ -174,6 +193,7 @@ function hist(){
   if(!l.length){box.innerHTML='<p class="note">لسه مفيش مشاريع.</p>';return}
   l.forEach(p=>{const d=document.createElement('div');d.className='hitem';d.innerHTML='<div><b>'+esc(p.title)+'</b><span class="note">'+esc(p.idea.slice(0,70))+'</span></div>';const b=document.createElement('button');b.className='btn small';b.textContent='فتح';b.onclick=()=>{cur=p;render()};d.appendChild(b);box.appendChild(d)})
 }
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(function(){});
 $('#go').onclick=start;$('#send').onclick=edit;
 $('#navNew').onclick=e=>{e.preventDefault();show('home')};$('#navHist').onclick=e=>{e.preventDefault();hist()};
 })();
