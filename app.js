@@ -43,7 +43,8 @@ renderCats();renderLangs();
 function langLabel(){if(lang==='other')return $('#langOther').value.trim()||'any suitable language';const l=LANGS.find(x=>x.id===lang);return lang==='auto'?'':(l.ai||l.name)}
 
 // --- AI call
-async function ai(messages,langName){
+async function ai(messages,langName,tries){tries=tries||0;try{const r=await ai1(messages,langName);if(r.indexOf('=== ')<0&&tries<2)return ai(messages,langName,tries+1);return r}catch(e){if(tries<1&&!/حد|وصلت/.test(e.message))return ai(messages,langName,tries+1);throw e}}
+async function ai1(messages,langName){
   if(!window.AI_URL)throw new Error('السيرفر مش متوصل');
   const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),120000);
   try{
@@ -60,14 +61,17 @@ function parseReply(txt){
   const lines=txt.replace(/\r/g,'').split('\n');let mode=null,buf=[],fname='';
   const flush=()=>{
     const body=buf.join('\n');
-    if(mode==='file'){let code=body.replace(/^\s*```[\w+#.-]*\n/,'').replace(/\n```\s*$/,'').replace(/\s+$/,'');const name=fname.split(/\s+/)[0].replace(/^\.?\//,'').replace(/[^\w.\/-]/g,'_');if(name&&code.trim())out.files.push({name,code})}
+    if(mode==='file'){let code=body;const fm=code.match(/^\s*```[\w+#.-]*\n([\s\S]*?)\n```/);if(fm)code=fm[1];else code=code.replace(/^\s*```[\w+#.-]*\n/,'').replace(/\n```\s*$/,'');
+      if(!/\.(md|txt|markdown)$/i.test(fname.split(/\s+/)[0])){const tm=code.search(/\n(#{2,4} |\*\*[^*\n]+\*\*\s*\n)[^\n]*[\u0600-\u06FF]/);if(tm>0&&!/\n\s*(<\/|<!--|\/\/|#!|\/\*)/.test(code.slice(tm,tm+6)))code=code.slice(0,tm)}
+      code=code.replace(/\s+$/,'');const name=fname.split(/\s+/)[0].replace(/^\.?\//,'').replace(/[^\w.\/-]/g,'_');if(name&&code.trim())out.files.push({name,code})}
     else if(mode==='title')out.title=body.trim();
     else if(mode==='summary')out.summary=body.trim();
     else if(mode==='run')out.run=body.split('\n').map(x=>x.replace(/^\s*\d+[.)-]\s*/,'').trim()).filter(Boolean);
     buf=[];
   };
   for(const line of lines){
-    const m=line.match(/^===\s*(FILE|TITLE|SUMMARY|RUN|END)\b:?\s*(.*?)\s*(?:===)?\s*$/);
+    let m=line.match(/^===\s*(FILE|TITLE|SUMMARY|RUN|END)\b:?\s*(.*?)\s*(?:===)?\s*$/);
+    if(!m){const m2=line.match(/^===\s*([\w.\/-]+\.\w{1,8})\s*===\s*$/);if(m2)m=[line,'FILE',m2[1]]}
     if(m){flush();const k=m[1].toLowerCase();mode=k==='end'?null:k;fname=k==='file'?m[2].replace(/=+$/,'').trim():'';continue}
     if(mode)buf.push(line);
   }
