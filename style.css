@@ -43,3 +43,7 @@ iframe{display:block;width:100%;height:520px;border:0;background:#fff}
 .hitem b{display:block}
 footer{text-align:center;color:var(--mut);font-size:13px;padding:20px}
 @media(min-width:700px){h1{font-size:40px}}
+
+.cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:6px}
+.cat{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:8px 10px;font:inherit;font-size:14px;cursor:pointer;text-align:start;display:flex;gap:8px;align-items:center}
+.cat span{font-size:20px}.cat.on{border-color:var(--acc2);background:#1c2240}
