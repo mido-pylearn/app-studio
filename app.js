@@ -1,0 +1,167 @@
+(function(){
+'use strict';
+const $=s=>document.querySelector(s);
+const E=window.Engine;
+const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
+
+const IDEAS=['تطبيق مهام بوضع ليلي','متتبع مصاريف مع رسم بياني','لعبة ذاكرة بالكروت','بوت تليجرام للتذكير','API لمكتبة كتب','صفحة هبوط لمطعم','حاسبة قروض','تطبيق ملاحظات'];
+const LANGS=[
+ {id:'auto',name:'تلقائي (الأنسب)'},{id:'html',name:'HTML + CSS + JS',ai:'HTML, CSS and vanilla JavaScript in a single index.html'},
+ {id:'react',name:'React',ai:'React (Vite project)'},{id:'python',name:'Python',ai:'Python'},{id:'node',name:'Node.js',ai:'Node.js'},
+ {id:'ts',name:'TypeScript',ai:'TypeScript'},{id:'go',name:'Go',ai:'Go'},{id:'java',name:'Java',ai:'Java'},{id:'kotlin',name:'Kotlin',ai:'Kotlin'},
+ {id:'swift',name:'Swift',ai:'Swift'},{id:'csharp',name:'C#',ai:'C# (.NET)'},{id:'php',name:'PHP',ai:'PHP'},{id:'rust',name:'Rust',ai:'Rust'},
+ {id:'cpp',name:'C++',ai:'C++'},{id:'dart',name:'Flutter / Dart',ai:'Flutter (Dart)'},{id:'bash',name:'Bash',ai:'Bash'},{id:'other',name:'لغة تانية…'}
+];
+let lang='auto', cur=null, busy=false;
+
+function setStatus(el,t,cls){el.textContent=t||'';el.className='note'+(cls?' '+cls:'')}
+function show(id){['home','result','hist'].forEach(x=>$('#'+x).hidden=x!==id);scrollTo(0,0)}
+
+// --- home UI
+IDEAS.forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{$('#idea').value=t;$('#idea').focus()};$('#ideas').appendChild(b)});
+function renderLangs(){const box=$('#langs');box.innerHTML='';LANGS.forEach(l=>{const b=document.createElement('button');b.className='chip'+(l.id===lang?' on':'');b.textContent=l.name;b.onclick=()=>{lang=l.id;renderLangs();$('#langOther').hidden=lang!=='other';if(lang==='other')$('#langOther').focus()};box.appendChild(b)})}
+renderLangs();
+function langLabel(){if(lang==='other')return $('#langOther').value.trim()||'any suitable language';const l=LANGS.find(x=>x.id===lang);return lang==='auto'?'':(l.ai||l.name)}
+
+// --- AI call
+async function ai(messages,langName){
+  if(!window.AI_URL)throw new Error('السيرفر مش متوصل');
+  const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),120000);
+  try{
+    const r=await fetch(window.AI_URL,{method:'POST',headers:{'content-type':'application/json'},signal:ctl.signal,body:JSON.stringify({mode:'app',lang:langName,messages})});
+    let j={};try{j=await r.json()}catch(e){}
+    if(!r.ok)throw new Error(j.error||('خطأ '+r.status));
+    if(!j.reply)throw new Error('رد فاضي');
+    return j.reply;
+  }catch(e){if(e.name==='AbortError')throw new Error('الطلب أخد وقت طويل');throw e}
+  finally{clearTimeout(to)}
+}
+function section(txt,name){const m=txt.match(new RegExp('=== '+name+' ===\\n([\\s\\S]*?)(?=\\n=== [A-Z]+(?:: .*?)? ===|$)'));return m?m[1].trim():''}
+function parseReply(txt){
+  const files=[];const re=/=== FILE: (.+?) ===\n([\s\S]*?)(?=\n=== (?:FILE: .+?|SUMMARY|RUN|TITLE) ===|$)/g;let m;
+  while((m=re.exec(txt))){let code=m[2].replace(/^\s*```[\w+-]*\n/,'').replace(/\n```\s*$/,'').replace(/\s+$/,'');const name=m[1].trim().replace(/^\.?\//,'').replace(/[^\w.\/-]/g,'_');if(name&&code)files.push({name,code})}
+  return {files,summary:section(txt,'SUMMARY'),run:section(txt,'RUN').split('\n').map(s=>s.replace(/^\s*\d+[.)-]\s*/,'').trim()).filter(Boolean),title:section(txt,'TITLE')};
+}
+
+// --- template fallback
+function templateFallback(idea){
+  const p=E.parseIdea(idea);if(!p.matched)return null;
+  const want=lang==='auto'||lang==='other'?(p.lang||null):lang;
+  const ok=E.langsFor(p.bp.kind);
+  let use=want&&ok.includes(want)?want:null;
+  if(!use){if(lang!=='auto'&&lang!=='other')return null;use=ok[0]}
+  const g=E.generate(p.bp,use);
+  return {title:p.bp.ar,summary:'نسخة جاهزة من القوالب: '+g.headline,run:g.run,files:g.files,lang:use};
+}
+
+// --- generate
+async function start(){
+  if(busy)return;const idea=$('#idea').value.trim();
+  if(idea.length<4){setStatus($('#status'),'اكتب فكرة التطبيق الأول.','err');return}
+  busy=true;$('#go').disabled=true;setStatus($('#status'),'الذكاء الاصطناعي بيكتب الكود… الخطوة 1 من 2: كتابة الكود (لحد دقيقة).');
+  const ln=langLabel();
+  const first='App idea: '+idea+'\nTarget language/stack: '+(ln||'choose the best fit for this idea')+'\nWrite the full working project.';
+  const messages=[{role:'user',content:first}];
+  try{
+    const reply=await ai(messages,ln);const r=parseReply(reply);
+    if(!r.files.length)throw new Error('الرد مجاش بملفات');
+    let fin=r,finReply=reply;
+    try{
+      setStatus($('#status'),'الخطوة 2 من 2: بيراجع الكود ويصلّح الأخطاء…');
+      const m2=[...messages,{role:'assistant',content:reply},{role:'user',content:'Act as a strict code reviewer. Mentally run the project: check syntax errors, missing imports or dependencies, wrong API usage, broken UI logic, and that every requirement in the request is met. Fix every problem you find. Return the COMPLETE corrected project in the same format (all files in full). If it is already correct, return it unchanged.'}];
+      const reply2=await ai(m2,ln);const r2=parseReply(reply2);
+      if(r2.files.length>=r.files.length){fin={files:r2.files,run:r2.run.length?r2.run:r.run,summary:r.summary||r2.summary,title:r.title||r2.title};finReply=reply2}
+    }catch(e2){}
+    cur={id:Date.now(),title:fin.title||idea.slice(0,40),idea,lang:ln||'auto',files:fin.files,run:fin.run,summary:fin.summary,messages:[...messages,{role:'assistant',content:finReply}],chat:[],source:'ai'};
+  }catch(e){
+    const t=templateFallback(idea);
+    if(!t){setStatus($('#status'),'السيرفر مش متاح دلوقتي ('+e.message+') ومفيش قالب جاهز يناسب الطلب ده. جرّب تاني بعد شوية.','err');busy=false;$('#go').disabled=false;return}
+    cur={id:Date.now(),title:t.title,idea,lang:t.lang,files:t.files,run:t.run,summary:t.summary,messages:[],chat:[],source:'template',notice:'الذكاء الاصطناعي مش متاح دلوقتي ('+e.message+')، فاستخدمت قالب جاهز.'};
+  }
+  busy=false;$('#go').disabled=false;setStatus($('#status'),'');save();render();
+}
+
+// --- render result
+let sel=0,tab='code';
+function render(){
+  show('result');$('#rtitle').textContent=cur.title;
+  $('#rmeta').textContent=(cur.source==='ai'?'مولّد بالذكاء الاصطناعي':'من القوالب الجاهزة')+' · '+cur.files.length+' ملف'+(cur.notice?' · '+cur.notice:'');
+  $('#rmeta').className='note'+(cur.notice?' err':'');
+  sel=0;tab='code';drawTabs();drawPane();drawChat();setStatus($('#status2'),'');
+}
+function previewFile(){return cur.files.find(f=>/(^|\/)index\.html$/i.test(f.name))||cur.files.find(f=>/\.html?$/i.test(f.name))}
+function drawTabs(){
+  const box=$('#tabs');box.innerHTML='';
+  const tabs=[['code','الكود']];if(previewFile())tabs.push(['preview','معاينة']);tabs.push(['how','إزاي تشغّله']);
+  tabs.forEach(([id,n])=>{const b=document.createElement('button');b.className='tab'+(tab===id?' on':'');b.textContent=n;b.onclick=()=>{tab=id;drawTabs();drawPane()};box.appendChild(b)});
+}
+const SHIM='<script>(function(){var m={};var s={getItem:function(k){return k in m?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}},key:function(i){return Object.keys(m)[i]||null},get length(){return Object.keys(m).length}};try{Object.defineProperty(window,"localStorage",{value:s});Object.defineProperty(window,"sessionStorage",{value:s})}catch(e){}})();<\/script>';
+function drawPane(){
+  $('#pane-code').hidden=tab!=='code';$('#pane-preview').hidden=tab!=='preview';$('#pane-how').hidden=tab!=='how';
+  if(tab==='code'){
+    const fb=$('#pane-code .filebar');let sw=$('#fswitch');
+    if(!sw){sw=document.createElement('select');sw.id='fswitch';sw.className='btn small';sw.dir='ltr';sw.onchange=()=>{sel=+sw.value;drawPane()};fb.insertBefore(sw,fb.firstChild)}
+    sw.innerHTML=cur.files.map((f,i)=>'<option value="'+i+'"'+(i===sel?' selected':'')+'>'+esc(f.name)+'</option>').join('');
+    sw.hidden=cur.files.length<2;
+    $('#fname').textContent=cur.files[sel].name;$('#codeView').textContent=cur.files[sel].code;
+  }else if(tab==='preview'){
+    const f=previewFile();let h=f.code;
+    h=/<head[^>]*>/i.test(h)?h.replace(/<head[^>]*>/i,m=>m+SHIM):SHIM+h;
+    $('#frame').srcdoc=h;
+  }else{
+    $('#howBody').innerHTML=(cur.summary?'<p>'+esc(cur.summary)+'</p>':'')+(cur.run.length?'<ol>'+cur.run.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol>':'<p>افتح الملفات في أي محرر وشغّلها حسب اللغة.</p>');
+  }
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function drawChat(){const box=$('#chat');box.innerHTML='';(cur.chat||[]).forEach(m=>{const d=document.createElement('div');d.className='msg '+(m.r==='me'?'me':'ai');d.textContent=m.t;box.appendChild(d)})}
+
+// --- edit by chat
+async function edit(){
+  if(busy)return;const t=$('#edit').value.trim();if(!t)return;
+  if(cur.source!=='ai'){
+    // start an AI conversation from the template files
+    const dump=cur.files.map(f=>'=== FILE: '+f.name+' ===\n'+f.code).join('\n');
+    cur.messages=[{role:'user',content:'App idea: '+cur.idea+'\nTarget language/stack: '+cur.lang},{role:'assistant',content:dump}];
+  }
+  busy=true;$('#send').disabled=true;setStatus($('#status2'),'بعدّل الكود…');
+  const msgs=[...cur.messages,{role:'user',content:'Edit request: '+t+'\nReturn the COMPLETE updated project in the same format (all files in full).'}];
+  try{
+    const reply=await ai(msgs,cur.lang);const r=parseReply(reply);
+    if(!r.files.length)throw new Error('الرد مجاش بملفات');
+    cur.files=r.files;if(r.run.length)cur.run=r.run;if(r.summary)cur.summary=r.summary;
+    cur.messages=[...msgs,{role:'assistant',content:reply}].slice(-6);cur.source='ai';cur.notice='';
+    (cur.chat=cur.chat||[]).push({r:'me',t},{r:'ai',t:r.summary||'تم التعديل.'});
+    $('#edit').value='';save();sel=0;drawTabs();drawPane();drawChat();$('#rmeta').textContent='مولّد بالذكاء الاصطناعي · '+cur.files.length+' ملف';setStatus($('#status2'),'تم التعديل.','ok');
+  }catch(e){setStatus($('#status2'),'التعديل فشل: '+e.message,'err')}
+  busy=false;$('#send').disabled=false;
+}
+
+// --- export
+function crc32(b){let c,crc=-1;if(!crc32.t){crc32.t=[];for(let n=0;n<256;n++){c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;crc32.t[n]=c}}for(let i=0;i<b.length;i++)crc=(crc>>>8)^crc32.t[(crc^b[i])&255];return(crc^-1)>>>0}
+function zip(files){
+  const te=new TextEncoder(),parts=[],cd=[];let off=0;
+  const u16=n=>[n&255,(n>>>8)&255],u32=n=>[n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255];
+  files.forEach(f=>{const nm=te.encode(f.name),d=te.encode(f.code),crc=crc32(d);
+    const lh=new Uint8Array([0x50,0x4b,3,4,20,0,0,8,0,0,0,0,0x21,0,...u32(crc),...u32(d.length),...u32(d.length),...u16(nm.length),0,0]);
+    parts.push(lh,nm,d);
+    cd.push(new Uint8Array([0x50,0x4b,1,2,20,0,20,0,0,8,0,0,0,0,0x21,0,...u32(crc),...u32(d.length),...u32(d.length),...u16(nm.length),0,0,0,0,0,0,0,0,0,0,0,0,...u32(off)]),nm);
+    off+=lh.length+nm.length+d.length});
+  let cs=0;cd.forEach(x=>cs+=x.length);
+  const end=new Uint8Array([0x50,0x4b,5,6,0,0,0,0,...u16(files.length),...u16(files.length),...u32(cs),...u32(off),0,0]);
+  return new Blob([...parts,...cd,end],{type:'application/zip'});
+}
+function dl(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+$('#dlZip').onclick=()=>{const n=(cur.title||'app').replace(/[^\w\u0600-\u06FF-]+/g,'_');dl(zip(cur.files),'app-'+cur.id+'.zip')};
+$('#dlFile').onclick=()=>{const f=cur.files[sel];dl(new Blob([f.code],{type:'text/plain'}),f.name.split('/').pop())};
+$('#copy').onclick=async()=>{const b=$('#copy');try{await navigator.clipboard.writeText(cur.files[sel].code);b.textContent='اتنسخ ✓'}catch(e){const r=document.createRange();r.selectNodeContents($('#codeView'));getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='حدد الكود وانسخه'}setTimeout(()=>b.textContent='نسخ',1800)};
+
+// --- history
+function save(){const l=LS.get('as_hist',[]).filter(x=>x.id!==cur.id);l.unshift({id:cur.id,title:cur.title,idea:cur.idea,lang:cur.lang,files:cur.files,run:cur.run,summary:cur.summary,source:cur.source,chat:cur.chat||[],messages:(cur.messages||[]).slice(-4)});while(l.length&&!LS.set('as_hist',l))l.pop()}
+function hist(){
+  show('hist');const l=LS.get('as_hist',[]),box=$('#histList');box.innerHTML='';
+  if(!l.length){box.innerHTML='<p class="note">لسه مفيش مشاريع.</p>';return}
+  l.forEach(p=>{const d=document.createElement('div');d.className='hitem';d.innerHTML='<div><b>'+esc(p.title)+'</b><span class="note">'+esc(p.idea.slice(0,70))+'</span></div>';const b=document.createElement('button');b.className='btn small';b.textContent='فتح';b.onclick=()=>{cur=p;render()};d.appendChild(b);box.appendChild(d)})
+}
+$('#go').onclick=start;$('#send').onclick=edit;
+$('#navNew').onclick=e=>{e.preventDefault();show('home')};$('#navHist').onclick=e=>{e.preventDefault();hist()};
+})();
