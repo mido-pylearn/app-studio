@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>استوديو التطبيقات: صف أي تطبيق وخد كوده</title>
+<meta name="description" content="اكتب فكرة التطبيق بالعربي، اختار أي لغة برمجة، والذكاء الاصطناعي يكتبلك الكود ويعرضه ويعدّله معاك.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">⚡</span> استوديو التطبيقات</div>
+  <nav><a href="#" id="navNew">جديد</a><a href="#" id="navHist">مشاريعي</a></nav>
+</header>
+<main>
+  <section id="home">
+    <h1>صف أي تطبيق. وخد الكود.</h1>
+    <p class="lead">اكتب الفكرة بالعربي أو الإنجليزي، اختار اللغة، والذكاء الاصطناعي يبني الملفات، يعرض نسخة تجربها، ويعدّلها معاك بالمحادثة.</p>
+    <label class="lbl" for="idea">التطبيق اللي عايزه</label>
+    <textarea id="idea" rows="4" placeholder="مثال: تطبيق لتتبع المصاريف الشهرية مع رسم بياني ووضع ليلي"></textarea>
+    <div class="chips" id="ideas"></div>
+    <label class="lbl">اللغة</label>
+    <div class="chips" id="langs"></div>
+    <input id="langOther" class="other" placeholder="اكتب اسم أي لغة أو إطار (مثال: Laravel)" hidden>
+    <button class="btn primary" id="go">ولّد التطبيق</button>
+    <p class="note" id="status" role="status"></p>
+  </section>
+
+  <section id="result" hidden>
+    <div class="rhead">
+      <div><h2 id="rtitle"></h2><p class="note" id="rmeta"></p></div>
+      <div class="actions">
+        <button class="btn" id="dlZip">تنزيل ZIP</button>
+      </div>
+    </div>
+    <div class="tabs" id="tabs"></div>
+    <div id="pane-code" class="pane">
+      <div class="filebar"><span id="fname" dir="ltr"></span><button class="btn small" id="copy">نسخ</button><button class="btn small" id="dlFile">تنزيل الملف</button></div>
+      <pre class="code" dir="ltr"><code id="codeView"></code></pre>
+    </div>
+    <div id="pane-preview" class="pane" hidden>
+      <div class="frame"><iframe id="frame" sandbox="allow-scripts allow-forms allow-modals" title="معاينة"></iframe></div>
+      <p class="note">المعاينة بتشتغل جوه الصفحة. الحفظ جوه المعاينة مؤقت. على جهازك بيتحفظ عادي.</p>
+    </div>
+    <div id="pane-how" class="pane" hidden><div id="howBody"></div></div>
+
+    <div class="editbox">
+      <label class="lbl" for="edit">عدّل بالمحادثة</label>
+      <div class="chat" id="chat"></div>
+      <textarea id="edit" rows="2" placeholder="مثال: ضيف وضع ليلي، وخلي الأزرار أكبر"></textarea>
+      <button class="btn primary" id="send">طبّق التعديل</button>
+      <p class="note" id="status2" role="status"></p>
+    </div>
+  </section>
+
+  <section id="hist" hidden>
+    <h2>مشاريعي</h2>
+    <p class="note">محفوظة على جهازك فقط.</p>
+    <div id="histList"></div>
+  </section>
+</main>
+<footer>الذكاء الاصطناعي ممكن يغلط. جرّب الكود قبل ما تعتمد عليه.</footer>
+<script src="config.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
