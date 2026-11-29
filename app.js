@@ -130,7 +130,7 @@ function drawTabs(){
   const tabs=[['code','الكود']];if(previewFile())tabs.push(['preview','معاينة']);tabs.push(['how','إزاي تشغّله']);
   tabs.forEach(([id,n])=>{const b=document.createElement('button');b.className='tab'+(tab===id?' on':'');b.textContent=n;b.onclick=()=>{tab=id;drawTabs();drawPane()};box.appendChild(b)});
 }
-const SHIM='<script>(function(){var m={};var s={getItem:function(k){return k in m?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}},key:function(i){return Object.keys(m)[i]||null},get length(){return Object.keys(m).length}};try{Object.defineProperty(window,"localStorage",{value:s});Object.defineProperty(window,"sessionStorage",{value:s})}catch(e){}})();<\/script>';
+const SHIM='<script>(function(){var m={};var s={getItem:function(k){return k in m?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}},key:function(i){return Object.keys(m)[i]||null},get length(){return Object.keys(m).length}};function P(t,x){try{parent.postMessage({appstudio:1,t:t,x:x},"*")}catch(e){}}window.addEventListener("error",function(e){P("err",(e.message||"error")+(e.lineno?" (line "+e.lineno+")":""))});window.addEventListener("unhandledrejection",function(e){P("err","Promise: "+(e.reason&&e.reason.message||e.reason))});["log","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){try{P(k=="error"?"err":"log",Array.prototype.map.call(arguments,function(a){return typeof a=="object"?JSON.stringify(a):String(a)}).join(" "))}catch(e){}o.apply(console,arguments)}});try{Object.defineProperty(window,"localStorage",{value:s});Object.defineProperty(window,"sessionStorage",{value:s})}catch(e){}})();<\/script>';
 function drawPane(){
   $('#pane-code').hidden=tab!=='code';$('#pane-preview').hidden=tab!=='preview';$('#pane-how').hidden=tab!=='how';
   if(tab==='code'){
@@ -142,11 +142,15 @@ function drawPane(){
   }else if(tab==='preview'){
     const f=previewFile();let h=f.code;
     h=/<head[^>]*>/i.test(h)?h.replace(/<head[^>]*>/i,m=>m+SHIM):SHIM+h;
-    $('#frame').srcdoc=h;
+    clearCon();$('#frame').srcdoc=h;
   }else{
     $('#howBody').innerHTML=(cur.summary?'<p>'+esc(cur.summary)+'</p>':'')+(cur.run.length?'<ol>'+cur.run.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol>':'<p>افتح الملفات في أي محرر وشغّلها حسب اللغة.</p>');
   }
 }
+let conErr=[];
+function clearCon(){conErr=[];const c=$('#con');if(c)c.innerHTML='';const b=$('#fixBtn');if(b)b.hidden=true}
+window.addEventListener('message',e=>{const d=e.data;if(!d||!d.appstudio)return;const c=$('#con');if(!c)return;const l=document.createElement('div');l.className='cl '+d.t;l.textContent=(d.t==='err'?'⚠ ':'')+d.x;c.appendChild(l);c.scrollTop=c.scrollHeight;if(d.t==='err'){conErr.push(d.x);$('#fixBtn').hidden=false}});
+function fixErrors(){$('#edit').value='The preview shows these runtime errors. Fix them and keep everything else working:\n'+conErr.slice(0,8).join('\n');edit()}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function drawChat(){const box=$('#chat');box.innerHTML='';(cur.chat||[]).forEach(m=>{const d=document.createElement('div');d.className='msg '+(m.r==='me'?'me':'ai');d.textContent=m.t;box.appendChild(d)})}
 
@@ -198,6 +202,6 @@ function hist(){
   l.forEach(p=>{const d=document.createElement('div');d.className='hitem';d.innerHTML='<div><b>'+esc(p.title)+'</b><span class="note">'+esc(p.idea.slice(0,70))+'</span></div>';const b=document.createElement('button');b.className='btn small';b.textContent='فتح';b.onclick=()=>{cur=p;render()};d.appendChild(b);box.appendChild(d)})
 }
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(function(){});
-$('#go').onclick=start;$('#send').onclick=edit;
+$('#fixBtn').onclick=fixErrors;$('#go').onclick=start;$('#send').onclick=edit;
 $('#navNew').onclick=e=>{e.preventDefault();show('home')};$('#navHist').onclick=e=>{e.preventDefault();hist()};
 })();
