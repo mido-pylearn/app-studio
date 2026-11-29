@@ -19,7 +19,7 @@ function show(id){['home','result','hist'].forEach(x=>$('#'+x).hidden=x!==id);sc
 
 // --- home UI
 IDEAS.forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{$('#idea').value=t;$('#idea').focus()};$('#ideas').appendChild(b)});
-function renderLangs(){const box=$('#langs');box.innerHTML='';LANGS.forEach(l=>{const b=document.createElement('button');b.className='chip'+(l.id===lang?' on':'');b.textContent=l.name;b.onclick=()=>{lang=l.id;renderLangs();$('#langOther').hidden=lang!=='other';if(lang==='other')$('#langOther').focus()};box.appendChild(b)})}
+function renderLangs(){const box=$('#langs');box.innerHTML='';LANGS.forEach(l=>{const b=document.createElement('button');b.className='chip'+(l.id===lang?' on':'');b.innerHTML='<bdi>'+esc(l.name)+'</bdi>';b.onclick=()=>{lang=l.id;renderLangs();$('#langOther').hidden=lang!=='other';if(lang==='other')$('#langOther').focus()};box.appendChild(b)})}
 renderLangs();
 function langLabel(){if(lang==='other')return $('#langOther').value.trim()||'any suitable language';const l=LANGS.find(x=>x.id===lang);return lang==='auto'?'':(l.ai||l.name)}
 
@@ -36,11 +36,23 @@ async function ai(messages,langName){
   }catch(e){if(e.name==='AbortError')throw new Error('الطلب أخد وقت طويل');throw e}
   finally{clearTimeout(to)}
 }
-function section(txt,name){const m=txt.match(new RegExp('=== '+name+' ===\\n([\\s\\S]*?)(?=\\n=== [A-Z]+(?:: .*?)? ===|$)'));return m?m[1].trim():''}
 function parseReply(txt){
-  const files=[];const re=/=== FILE: (.+?) ===\n([\s\S]*?)(?=\n=== (?:FILE: .+?|SUMMARY|RUN|TITLE) ===|$)/g;let m;
-  while((m=re.exec(txt))){let code=m[2].replace(/^\s*```[\w+-]*\n/,'').replace(/\n```\s*$/,'').replace(/\s+$/,'');const name=m[1].trim().replace(/^\.?\//,'').replace(/[^\w.\/-]/g,'_');if(name&&code)files.push({name,code})}
-  return {files,summary:section(txt,'SUMMARY'),run:section(txt,'RUN').split('\n').map(s=>s.replace(/^\s*\d+[.)-]\s*/,'').trim()).filter(Boolean),title:section(txt,'TITLE')};
+  const out={files:[],summary:'',run:[],title:''};
+  const lines=txt.replace(/\r/g,'').split('\n');let mode=null,buf=[],fname='';
+  const flush=()=>{
+    const body=buf.join('\n');
+    if(mode==='file'){let code=body.replace(/^\s*```[\w+#.-]*\n/,'').replace(/\n```\s*$/,'').replace(/\s+$/,'');const name=fname.split(/\s+/)[0].replace(/^\.?\//,'').replace(/[^\w.\/-]/g,'_');if(name&&code.trim())out.files.push({name,code})}
+    else if(mode==='title')out.title=body.trim();
+    else if(mode==='summary')out.summary=body.trim();
+    else if(mode==='run')out.run=body.split('\n').map(x=>x.replace(/^\s*\d+[.)-]\s*/,'').trim()).filter(Boolean);
+    buf=[];
+  };
+  for(const line of lines){
+    const m=line.match(/^===\s*(FILE|TITLE|SUMMARY|RUN|END)\b:?\s*(.*?)\s*(?:===)?\s*$/);
+    if(m){flush();const k=m[1].toLowerCase();mode=k==='end'?null:k;fname=k==='file'?m[2].replace(/=+$/,'').trim():'';continue}
+    if(mode)buf.push(line);
+  }
+  flush();return out;
 }
 
 // --- template fallback
