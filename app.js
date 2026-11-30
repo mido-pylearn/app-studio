@@ -140,13 +140,18 @@ function drawPane(){
     sw.hidden=cur.files.length<2;
     $('#fname').textContent=cur.files[sel].name;$('#codeView').textContent=cur.files[sel].code;
   }else if(tab==='preview'){
-    const f=previewFile();let h=f.code;
+    const f=previewFile();let h=inlineAssets(f.code);
     h=/<head[^>]*>/i.test(h)?h.replace(/<head[^>]*>/i,m=>m+SHIM):SHIM+h;
     clearCon();$('#frame').srcdoc=h;
   }else{
     $('#howBody').innerHTML=(cur.summary?'<p>'+esc(cur.summary)+'</p>':'')+(cur.run.length?'<ol>'+cur.run.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol>':'<p>افتح الملفات في أي محرر وشغّلها حسب اللغة.</p>');
   }
 }
+function inlineAssets(h){
+  const find=n=>{n=n.replace(/^\.?\//,'');return cur.files.find(x=>x.name===n||x.name.split('/').pop()===n.split('/').pop())};
+  h=h.replace(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*>/gi,(m,u)=>{const f=find(u);return f?'<style>'+f.code+'</style>':m});
+  h=h.replace(/<script\b([^>]*?)src=["']([^"']+\.js)["']([^>]*)>\s*<\/script>/gi,(m,a,u,b)=>{const f=find(u);return f&&!/type=["']module/i.test(a+b)?'<script>'+f.code.replace(/<\/script/gi,'<\\/script')+'<\/script>':m});
+  return h}
 let conErr=[];
 function clearCon(){conErr=[];const c=$('#con');if(c)c.innerHTML='';const b=$('#fixBtn');if(b)b.hidden=true}
 window.addEventListener('message',e=>{const d=e.data;if(!d||!d.appstudio)return;const c=$('#con');if(!c)return;const l=document.createElement('div');l.className='cl '+d.t;l.textContent=(d.t==='err'?'⚠ ':'')+d.x;c.appendChild(l);c.scrollTop=c.scrollHeight;if(d.t==='err'){conErr.push(d.x);$('#fixBtn').hidden=false}});
