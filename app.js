@@ -43,7 +43,15 @@ renderCats();renderLangs();
 function langLabel(){if(lang==='other')return $('#langOther').value.trim()||'any suitable language';const l=LANGS.find(x=>x.id===lang);return lang==='auto'?'':(l.ai||l.name)}
 
 // --- AI call
-async function ai(messages,langName,tries){tries=tries||0;try{const r=await ai1(messages,langName);if(r.indexOf('=== ')<0&&tries<2)return ai(messages,langName,tries+1);return r}catch(e){if(tries<1&&!/حد|وصلت/.test(e.message))return ai(messages,langName,tries+1);throw e}}
+async function ai(messages,langName,tries){tries=tries||0;try{let r=await ai1(messages,langName);
+    for(let k=0;k<2&&looksCut(r);k++){const more=await ai1([...messages,{role:'assistant',content:r},{role:'user',content:'Your reply was cut off. Continue EXACTLY from the last character, without repeating anything and without any new header or code fence, then finish the remaining files in the same format.'}],langName);r=r+more}if(r.indexOf('=== ')<0&&tries<2)return ai(messages,langName,tries+1);return r}catch(e){if(tries<1&&!/حد|وصلت/.test(e.message))return ai(messages,langName,tries+1);throw e}}
+function looksCut(r){
+  const i=r.lastIndexOf('=== FILE:');if(i<0)return false;const t=r.slice(i);
+  const nl=t.indexOf('\n');const name=t.slice(9,nl).replace(/=+\s*$/,'').trim().split(/\s+/)[0]||'';let b=t.slice(nl+1).replace(/\n===\s*(END)?\s*$/,'');
+  if((b.match(/```/g)||[]).length%2===1)return true;
+  if(/\.html?$/i.test(name))return /<html/i.test(b)&&!/<\/html>/i.test(b);
+  if(/\.(js|ts|jsx|tsx|java|kt|go|rs|c|cpp|cs|swift|dart|php|css)$/i.test(name)){let d=0;for(const c of b.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g,'""'))if(c==='{')d++;else if(c==='}')d--;return d>0}
+  return false}
 async function ai1(messages,langName){
   if(!window.AI_URL)throw new Error('السيرفر مش متوصل');
   const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),120000);
