@@ -110,6 +110,19 @@ function staticErrors(files){
     if(/\.json$/i.test(f.name)){try{JSON.parse(f.code)}catch(e){errs.push(f.name+': invalid JSON: '+e.message)}}
     else if(/\.m?js$/i.test(f.name)&&!/^\s*(import|export)\s/m.test(f.code)){try{new Function(f.code)}catch(e){errs.push(f.name+': syntax error: '+e.message)}}
   });
+  // DOM id cross-check: JS must only reference ids that exist in the HTML
+  const htmls=files.filter(f=>/\.html?$/i.test(f.name));
+  if(htmls.length){
+    const have=new Set();htmls.forEach(f=>{for(const m of f.code.matchAll(/\sid\s*=\s*["']([^"']+)["']/g))have.add(m[1])});
+    files.filter(f=>/\.(m?js|html?)$/i.test(f.name)).forEach(f=>{
+      const code=f.code,miss=new Set();
+      for(const m of code.matchAll(/getElementById\(\s*["']([\w-]+)["']\s*\)/g))if(!have.has(m[1]))miss.add(m[1]);
+      for(const m of code.matchAll(/querySelector\(\s*["']#([\w-]+)["']\s*\)/g))if(!have.has(m[1]))miss.add(m[1]);
+      // ids created dynamically are allowed
+      const dyn=[...miss].filter(id=>!new RegExp('id\\s*=\\s*["\'`]'+id+'|\\.id\\s*=\\s*["\'`]'+id+'|setAttribute\\(\\s*["\']id["\']\\s*,\\s*["\'`]'+id).test(files.map(x=>x.code).join('\n')));
+      if(dyn.length)errs.push(f.name+': code references element ids that do not exist in the HTML: '+dyn.slice(0,8).join(', ')+'. Add these elements to the HTML or fix the ids.');
+    });
+  }
   return errs;
 }
 function runtimeCheck(files){
@@ -151,14 +164,16 @@ async function buildPipeline(idea,ln){
     if(!/^\s*NO_CHANGES\s*$/.test(rv.reply)){const r=parseReply(rv.reply);if(r.files.length){cur2=mergeFiles(cur2,r.files);notes.push('مراجعة: '+r.files.length+' ملف اتصلّح')}}
   }catch(e){}
   // test and fix loop
-  for(let k=0;k<2;k++){
-    prog('4/5 اختبار: بيشغّل الكود ويفحص الأخطاء ('+(k+1)+')…',78+k*7);
+  let clean=false;
+  for(let k=0;k<3;k++){
+    prog('4/5 اختبار: بيشغّل الكود ويفحص الأخطاء ('+(k+1)+')…',76+k*6);
     const errs=[...staticErrors(cur2),...await runtimeCheck(cur2)];
-    if(!errs.length){notes.push('الاختبار: مفيش أخطاء');break}
+    if(!errs.length){notes.push('الاختبار: مفيش أخطاء');clean=true;break}
     try{
-      prog('4/5 لقى '+errs.length+' خطأ وبيصلّحها…',82+k*7);
+      prog('4/5 لقى '+errs.length+' خطأ وبيصلّحها…',80+k*6);
       const fx=await aiS('fix',[{role:'user',content:'Runtime/static errors found:\n'+errs.join('\n')+'\n\nProject:\n'+dumpFiles(cur2,52000)}],ln);
       const r=parseReply(fx.reply);if(r.files.length){cur2=mergeFiles(cur2,r.files);notes.push('اتصلّح '+errs.length+' خطأ')}else break;
+      if(k===2){const fe=[...staticErrors(cur2),...await runtimeCheck(cur2)];if(!fe.length){notes.push('الاختبار النهائي: مفيش أخطاء');clean=true}else notes.push('تنبيه: لسه '+fe.length+' خطأ، استخدم زر إصلاح الأخطاء')}
     }catch(e){break}
   }
   prog('5/5 تجهيز النتيجة…',97);
