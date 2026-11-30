@@ -43,27 +43,29 @@ renderCats();renderLangs();
 function langLabel(){if(lang==='other')return $('#langOther').value.trim()||'any suitable language';const l=LANGS.find(x=>x.id===lang);return lang==='auto'?'':(l.ai||l.name)}
 
 // --- AI call
-async function ai(messages,langName,tries){tries=tries||0;try{let r=await ai1(messages,langName);
-    for(let k=0;k<2&&looksCut(r);k++){const more=await ai1([...messages,{role:'assistant',content:r},{role:'user',content:'Your reply was cut off. Continue EXACTLY from the last character, without repeating anything and without any new header or code fence, then finish the remaining files in the same format.'}],langName);r=r+more}if(r.indexOf('=== ')<0&&tries<2)return ai(messages,langName,tries+1);return r}catch(e){if(tries<1&&!/حد|وصلت/.test(e.message))return ai(messages,langName,tries+1);throw e}}
-function looksCut(r){
-  const i=r.lastIndexOf('=== FILE:');if(i<0)return false;const t=r.slice(i);
-  const nl=t.indexOf('\n');const name=t.slice(9,nl).replace(/=+\s*$/,'').trim().split(/\s+/)[0]||'';let b=t.slice(nl+1).replace(/\n===\s*(END)?\s*$/,'');
-  if((b.match(/```/g)||[]).length%2===1)return true;
-  if(/\.html?$/i.test(name))return /<html/i.test(b)&&!/<\/html>/i.test(b);
-  if(/\.(js|ts|jsx|tsx|java|kt|go|rs|c|cpp|cs|swift|dart|php|css)$/i.test(name)){let d=0;for(const c of b.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g,'""'))if(c==='{')d++;else if(c==='}')d--;return d>0}
-  return false}
-async function ai1(messages,langName){
+async function ai1(stage,messages,langName){
   if(!window.AI_URL)throw new Error('السيرفر مش متوصل');
-  const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),120000);
+  const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),240000);
   try{
-    const r=await fetch(window.AI_URL,{method:'POST',headers:{'content-type':'application/json'},signal:ctl.signal,body:JSON.stringify({mode:'app',lang:langName,messages})});
+    const r=await fetch(window.AI_URL,{method:'POST',headers:{'content-type':'application/json'},signal:ctl.signal,body:JSON.stringify({mode:'app',stage,lang:langName,messages})});
     let j={};try{j=await r.json()}catch(e){}
     if(!r.ok)throw new Error(j.error||('خطأ '+r.status));
     if(!j.reply)throw new Error('رد فاضي');
-    return j.reply;
+    return j;
   }catch(e){if(e.name==='AbortError')throw new Error('الطلب أخد وقت طويل');throw e}
   finally{clearTimeout(to)}
 }
+// returns {reply,finish,model}; retries on failure, continues when output hit the token cap
+async function aiS(stage,messages,langName,tries){
+  tries=tries||0;let j;
+  try{j=await ai1(stage,messages,langName)}catch(e){if(tries<2&&!/وصلت للحد/.test(e.message)){await new Promise(r=>setTimeout(r,1500*(tries+1)));return aiS(stage,messages,langName,tries+1)}throw e}
+  let r=j.reply;
+  for(let k=0;k<3&&(j.finish==='MAX_TOKENS'||j.finish==='length');k++){
+    j=await ai1(stage,[...messages,{role:'assistant',content:r},{role:'user',content:'Your reply was cut off. Continue EXACTLY from the last character, without repeating anything, without a new header or code fence.'}],langName);r+=j.reply;
+  }
+  return {reply:r,finish:j.finish,model:j.model};
+}
+async function ai(messages,langName){return (await aiS('gen',messages,langName)).reply}
 function parseReply(txt){
   const out={files:[],summary:'',run:[],title:''};
   const lines=txt.replace(/\r/g,'').split('\n');let mode=null,buf=[],fname='';
@@ -97,31 +99,93 @@ function templateFallback(idea){
   return {title:p.bp.ar,summary:'نسخة جاهزة من القوالب: '+g.headline,run:g.run,files:g.files,lang:use};
 }
 
-// --- generate
+// --- generate: plan -> per-file -> review -> runtime test and fix
+const dumpFiles=(fs,cap)=>{let n=0;return fs.map(f=>{let c=f.code;if(cap&&n+c.length>cap)c=c.slice(0,Math.max(800,cap-n))+'\n/* ...truncated for context... */';n+=c.length;return '=== FILE: '+f.name+' ===\n'+c}).join('\n')};
+function stripFence(t){t=t.replace(/\r/g,'');const m=t.match(/^\s*```[\w+#.-]*\n([\s\S]*?)\n```\s*$/);if(m)return m[1];return t.replace(/^\s*```[\w+#.-]*\n/,'').replace(/\n```\s*$/,'').replace(/\s+$/,'')}
+function parsePlan(t){t=stripFence(t.trim());const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a<0||b<a)return null;try{const p=JSON.parse(t.slice(a,b+1));if(!Array.isArray(p.files)||!p.files.length)return null;p.files=p.files.filter(f=>f&&f.path).map(f=>({path:String(f.path).replace(/^\.?\//,'').replace(/[^\w.\/-]/g,'_'),purpose:String(f.purpose||'')})).slice(0,16);return p.files.length?p:null}catch(e){return null}}
+function mergeFiles(base,changed){const out=base.slice();changed.forEach(c=>{const i=out.findIndex(f=>f.name===c.name);if(i>=0){if(c.code.length>=out[i].code.length*0.4)out[i]=c}else out.push(c)});return out}
+function staticErrors(files){
+  const errs=[];
+  files.forEach(f=>{
+    if(/\.json$/i.test(f.name)){try{JSON.parse(f.code)}catch(e){errs.push(f.name+': invalid JSON: '+e.message)}}
+    else if(/\.m?js$/i.test(f.name)&&!/^\s*(import|export)\s/m.test(f.code)){try{new Function(f.code)}catch(e){errs.push(f.name+': syntax error: '+e.message)}}
+  });
+  return errs;
+}
+function runtimeCheck(files){
+  return new Promise(res=>{
+    const pf=files.find(f=>/(^|\/)index\.html$/i.test(f.name));if(!pf)return res([]);
+    const saved=cur;cur={files};let h;try{h=inlineAssets(pf.code)}finally{cur=saved}
+    h=/<head[^>]*>/i.test(h)?h.replace(/<head[^>]*>/i,m=>m+SHIM):SHIM+h;
+    const errs=[];const fr=document.createElement('iframe');fr.setAttribute('sandbox','allow-scripts allow-forms allow-modals');
+    fr.style.cssText='position:fixed;left:-9999px;top:0;width:900px;height:700px;border:0';
+    const on=e=>{const d=e.data;if(d&&d.appstudio&&d.t==='err'&&e.source===fr.contentWindow)errs.push(String(d.x).slice(0,300))};
+    window.addEventListener('message',on);fr.srcdoc=h;document.body.appendChild(fr);
+    setTimeout(()=>{window.removeEventListener('message',on);fr.remove();res(errs.slice(0,8))},3500);
+  });
+}
+function prog(t,pct){setStatus($('#status'),t);const b=$('#bar');if(b){b.parentNode.hidden=false;b.style.width=(pct||0)+'%'}}
+async function buildPipeline(idea,ln){
+  const stack=ln||'choose the best fit for this idea';
+  prog('1/5 بيحلل الفكرة ويكتب خطة المشروع والمعمارية…',4);
+  const pr=await aiS('plan',[{role:'user',content:'App idea: '+idea+'\nTarget language/stack: '+stack+'\nProduce the build plan JSON.'}],ln);
+  const plan=parsePlan(pr.reply);
+  if(!plan)throw new Error('الخطة مطلعتش صح');
+  const planTxt=JSON.stringify({requirements:plan.requirements,architecture:plan.architecture,contracts:plan.contracts,files:plan.files},null,1).slice(0,14000);
+  const files=[];const n=plan.files.length;
+  for(let i=0;i<n;i++){
+    const pf=plan.files[i];
+    prog('2/5 بيكتب الملف '+(i+1)+' من '+n+': '+pf.path,8+Math.round(i/n*55));
+    const done=files.length?'Files already written (keep consistent with them):\n'+dumpFiles(files,26000)+'\n\n':'';
+    const msg='App idea: '+idea+'\nTarget language/stack: '+stack+'\n\nBUILD PLAN:\n'+planTxt+'\n\n'+done+'Now write the complete file: '+pf.path+'\nPurpose: '+pf.purpose+'\nOutput only the raw file content.';
+    const fr=await aiS('file',[{role:'user',content:msg}],ln);
+    const code=stripFence(fr.reply);
+    if(code.trim())files.push({name:pf.path,code});
+  }
+  if(!files.length)throw new Error('مفيش ملفات اتكتبت');
+  let cur2=files,notes=[];
+  // review
+  try{
+    prog('3/5 مراجعة شاملة: بيدوّر على أخطاء وتعارضات بين الملفات…',68);
+    const rv=await aiS('review',[{role:'user',content:'Requirements:\n'+JSON.stringify(plan.requirements||[])+'\n\nContracts:\n'+(typeof plan.contracts==='string'?plan.contracts:JSON.stringify(plan.contracts||''))+'\n\nProject:\n'+dumpFiles(cur2,52000)}],ln);
+    if(!/^\s*NO_CHANGES\s*$/.test(rv.reply)){const r=parseReply(rv.reply);if(r.files.length){cur2=mergeFiles(cur2,r.files);notes.push('مراجعة: '+r.files.length+' ملف اتصلّح')}}
+  }catch(e){}
+  // test and fix loop
+  for(let k=0;k<2;k++){
+    prog('4/5 اختبار: بيشغّل الكود ويفحص الأخطاء ('+(k+1)+')…',78+k*7);
+    const errs=[...staticErrors(cur2),...await runtimeCheck(cur2)];
+    if(!errs.length){notes.push('الاختبار: مفيش أخطاء');break}
+    try{
+      prog('4/5 لقى '+errs.length+' خطأ وبيصلّحها…',82+k*7);
+      const fx=await aiS('fix',[{role:'user',content:'Runtime/static errors found:\n'+errs.join('\n')+'\n\nProject:\n'+dumpFiles(cur2,52000)}],ln);
+      const r=parseReply(fx.reply);if(r.files.length){cur2=mergeFiles(cur2,r.files);notes.push('اتصلّح '+errs.length+' خطأ')}else break;
+    }catch(e){break}
+  }
+  prog('5/5 تجهيز النتيجة…',97);
+  return {files:cur2,run:(plan.run||[]).map(String),summary:plan.summary||'',title:plan.title||'',notes,model:pr.model,plan:plan};
+}
 async function start(){
   if(busy)return;const idea=$('#idea').value.trim();
   if(idea.length<4){setStatus($('#status'),'اكتب فكرة التطبيق الأول.','err');return}
-  busy=true;$('#go').disabled=true;setStatus($('#status'),'الذكاء الاصطناعي بيكتب الكود… الخطوة 1 من 2: كتابة الكود (لحد دقيقة).');
+  busy=true;$('#go').disabled=true;
   const ln=langLabel();
-  const first='App idea: '+idea+'\nTarget language/stack: '+(ln||'choose the best fit for this idea')+'\nWrite the full working project.';
-  const messages=[{role:'user',content:first}];
   try{
-    const reply=await ai(messages,ln);const r=parseReply(reply);
-    if(!r.files.length)throw new Error('الرد مجاش بملفات');
-    let fin=r,finReply=reply;
-    try{
-      setStatus($('#status'),'الخطوة 2 من 2: بيراجع الكود ويصلّح الأخطاء…');
-      const m2=[...messages,{role:'assistant',content:reply},{role:'user',content:'Act as a strict code reviewer. Mentally run the project: check syntax errors, missing imports or dependencies, wrong API usage, broken UI logic, and that every requirement in the request is met. Fix every problem you find. Return the COMPLETE corrected project in the same format (all files in full). If it is already correct, return it unchanged.'}];
-      const reply2=await ai(m2,ln);const r2=parseReply(reply2);
-      if(r2.files.length>=r.files.length){fin={files:r2.files,run:r2.run.length?r2.run:r.run,summary:r.summary||r2.summary,title:r.title||r2.title};finReply=reply2}
-    }catch(e2){}
-    cur={id:Date.now(),title:fin.title||idea.slice(0,40),idea,lang:ln||'auto',files:fin.files,run:fin.run,summary:fin.summary,messages:[...messages,{role:'assistant',content:finReply}],chat:[],source:'ai'};
+    let fin;
+    try{fin=await buildPipeline(idea,ln)}
+    catch(e1){
+      // fallback: single-shot generation
+      prog('بيجرّب طريقة تانية للتوليد…',30);
+      const messages=[{role:'user',content:'App idea: '+idea+'\nTarget language/stack: '+(ln||'choose the best fit for this idea')+'\nWrite the full working project.'}];
+      const reply=await ai(messages,ln);const r=parseReply(reply);
+      if(!r.files.length)throw e1;fin={files:r.files,run:r.run,summary:r.summary,title:r.title,notes:[]};
+    }
+    cur={id:Date.now(),title:fin.title||idea.slice(0,40),idea,lang:ln||'auto',files:fin.files,run:fin.run,summary:fin.summary,chat:[],source:'ai',notes:fin.notes||[],model:fin.model||''};
   }catch(e){
     const t=templateFallback(idea);
-    if(!t){setStatus($('#status'),'السيرفر مش متاح دلوقتي ('+e.message+') ومفيش قالب جاهز يناسب الطلب ده. جرّب تاني بعد شوية.','err');busy=false;$('#go').disabled=false;return}
+    if(!t){setStatus($('#status'),'السيرفر مش متاح دلوقتي ('+e.message+') ومفيش قالب جاهز يناسب الطلب ده. جرّب تاني بعد شوية.','err');busy=false;$('#go').disabled=false;const b=$('#bar');if(b)b.parentNode.hidden=true;return}
     cur={id:Date.now(),title:t.title,idea,lang:t.lang,files:t.files,run:t.run,summary:t.summary,messages:[],chat:[],source:'template',notice:'الذكاء الاصطناعي مش متاح دلوقتي ('+e.message+')، فاستخدمت قالب جاهز.'};
   }
-  busy=false;$('#go').disabled=false;setStatus($('#status'),'');save();render();
+  busy=false;$('#go').disabled=false;setStatus($('#status'),'');const b=$('#bar');if(b)b.parentNode.hidden=true;save();render();
 }
 
 // --- render result
@@ -130,6 +194,7 @@ function render(){
   show('result');$('#rtitle').textContent=cur.title;
   $('#rmeta').textContent=(cur.source==='ai'?'مولّد بالذكاء الاصطناعي':'من القوالب الجاهزة')+' · '+cur.files.length+' ملف'+(cur.notice?' · '+cur.notice:'');
   $('#rmeta').className='note'+(cur.notice?' err':'');
+  const pl=$('#pills');if(pl){pl.innerHTML='';(cur.notes||[]).forEach(n=>{const x=document.createElement('span');x.className='pill';x.textContent=n;pl.appendChild(x)});if(cur.model){const x=document.createElement('span');x.className='pill dim';x.textContent=cur.model;pl.appendChild(x)}}
   sel=0;tab='code';drawTabs();drawPane();drawChat();setStatus($('#status2'),'');
 }
 function previewFile(){return cur.files.find(f=>/(^|\/)index\.html$/i.test(f.name))||cur.files.find(f=>/\.html?$/i.test(f.name))}
@@ -167,22 +232,16 @@ function fixErrors(){$('#edit').value='The preview shows these runtime errors. F
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function drawChat(){const box=$('#chat');box.innerHTML='';(cur.chat||[]).forEach(m=>{const d=document.createElement('div');d.className='msg '+(m.r==='me'?'me':'ai');d.textContent=m.t;box.appendChild(d)})}
 
-// --- edit by chat
+// --- edit by chat (sends the whole project, gets back only changed files)
 async function edit(){
   if(busy)return;const t=$('#edit').value.trim();if(!t)return;
-  if(cur.source!=='ai'){
-    // start an AI conversation from the template files
-    const dump=cur.files.map(f=>'=== FILE: '+f.name+' ===\n'+f.code).join('\n');
-    cur.messages=[{role:'user',content:'App idea: '+cur.idea+'\nTarget language/stack: '+cur.lang},{role:'assistant',content:dump}];
-  }
-  busy=true;$('#send').disabled=true;setStatus($('#status2'),'بعدّل الكود…');
-  const msgs=[...cur.messages,{role:'user',content:'Edit request: '+t+'\nReturn the COMPLETE updated project in the same format (all files in full).'}];
+  busy=true;$('#send').disabled=true;setStatus($('#status2'),'بيعدّل الكود…');
   try{
-    const reply=await ai(msgs,cur.lang);const r=parseReply(reply);
+    const msg='Project idea: '+cur.idea+'\nTarget language/stack: '+cur.lang+'\n\nProject files:\n'+dumpFiles(cur.files,56000)+'\n\nRequest: '+t+'\nOutput ONLY the files you changed or added, each in full.';
+    const rep=await aiS('fix',[{role:'user',content:msg}],cur.lang);const r=parseReply(rep.reply);
     if(!r.files.length)throw new Error('الرد مجاش بملفات');
-    cur.files=r.files;if(r.run.length)cur.run=r.run;if(r.summary)cur.summary=r.summary;
-    cur.messages=[...msgs,{role:'assistant',content:reply}].slice(-6);cur.source='ai';cur.notice='';
-    (cur.chat=cur.chat||[]).push({r:'me',t},{r:'ai',t:r.summary||'تم التعديل.'});
+    cur.files=mergeFiles(cur.files,r.files);if(r.run.length)cur.run=r.run;cur.source='ai';cur.notice='';
+    (cur.chat=cur.chat||[]).push({r:'me',t},{r:'ai',t:'تم التعديل: '+r.files.map(f=>f.name).join('، ')});
     $('#edit').value='';save();sel=0;drawTabs();drawPane();drawChat();$('#rmeta').textContent='مولّد بالذكاء الاصطناعي · '+cur.files.length+' ملف';setStatus($('#status2'),'تم التعديل.','ok');
   }catch(e){setStatus($('#status2'),'التعديل فشل: '+e.message,'err')}
   busy=false;$('#send').disabled=false;
